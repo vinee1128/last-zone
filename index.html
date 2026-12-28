@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Last Zone</title>
+<meta name="claude:search" content="Last Zone is a top-down battle royale shooter played against bots. Move, aim, shoot, collect health and ammo, and stay inside a shrinking safe zone to be the last one standing. Works with touch or keyboard and mouse.">
+<style>
+:root{--ground:#33503f;--ink:#f4f1de;--panel:#16261f;--hot:#ffb000;color-scheme:dark}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--panel);color:var(--ink);font-family:system-ui,sans-serif}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#hud{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px;font-weight:700;pointer-events:none;text-shadow:0 1px 3px #000}
+#menu{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;text-align:center;padding:24px;background:#16261fee}
+h1{font-size:2.6rem;margin:0 0 8px}p{max-width:34ch;line-height:1.5}
+button{font:700 1.1rem system-ui;padding:12px 32px;border:0;border-radius:8px;background:var(--hot);color:#16261f}
+</style></head><body>
+<canvas id="c"></canvas><div id="hud"></div>
+<div id="menu"><h1 id="title">Last Zone</h1>
+<p id="msg">Beat 11 bots and stay inside the circle. On a phone, drag the left side to move and the right side to aim and shoot. On a computer, use WASD and the mouse.</p>
+<p><label>Land at <select id="drop"><option>Mill Town</option><option>Harbour</option><option>Old Fort</option><option>Farms</option></select></label></p>
+<button id="play">Play</button></div>
+<button id="nade" style="position:fixed;right:14px;top:calc(env(safe-area-inset-top,0px) + 190px)">Grenade</button>
+<script>
+const c=document.getElementById('c'),x=c.getContext('2d'),$=i=>document.getElementById(i);
+const W=1600,R=Math.random,keys={},sticks={},mouse={x:0,y:0,down:false};
+let P,bots,shots,loot,zone,nades,on=false,last=0;
+// cooldown, pellets, spread, damage, bullet life
+const G={Pistol:[.35,1,0,18,.6],Rifle:[.14,1,.08,14,.7],Shotgun:[.8,6,.5,11,.3],Sniper:[1.2,1,0,70,1.2]};
+const places=[['Mill Town',400,400],['Harbour',1200,400],['Old Fort',400,1200],['Farms',1200,1200]];
+const walls=[[740,700,120,40],[760,880,40,100]];
+for(const [,a,b] of places)walls.push([a-160,b-120,110,70],[a+60,b+40,70,120],[a+50,b-130,90,40]);
+const solid=(px,py)=>walls.some(([a,b,w,h])=>px>a&&px<a+w&&py>b&&py<b+h);
+function throwNade(){if(on&&P.nades>0){P.nades--;nades.push({x:P.x,y:P.y,vx:Math.cos(P.a)*300,vy:Math.sin(P.a)*300,t:.9})}}
+$('nade').onclick=throwNade;
+const resize=()=>{c.width=innerWidth;c.height=innerHeight};onresize=resize;resize();
+const mk=(px,py,hp)=>({x:px,y:py,hp,a:0,cd:0,ammo:40,gun:'Pistol',vest:false,nades:1});
+function start(){
+  const at=places[$('drop').selectedIndex];P=mk(at[1],at[2],100);nades=[];
+  bots=Array.from({length:11},(_,i)=>{const a=i/11*6.283;return mk(W/2+Math.cos(a)*600,W/2+Math.sin(a)*600,60)});
+  for(const b of bots)if(dist(b,P)<400){b.x=W-b.x;b.y=W-b.y}
+  const kinds=['Rifle','Shotgun','Sniper','Medkit','Ammo','Vest','Grenade'];
+  shots=[];loot=[];
+  while(loot.length<49){const l={x:R()*W,y:R()*W,k:kinds[loot.length%7]};if(!solid(l.x,l.y))loot.push(l)}
+  zone={x:W/2,y:W/2,r:1100};on=true;$('menu').style.display='none';
+}
+$('play').onclick=start;
+function end(t,m){on=false;$('title').textContent=t;$('msg').textContent=m;$('play').textContent='Play again';$('menu').style.display='grid'}
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function move(o,dx,dy,s){
+  const nx=Math.max(0,Math.min(W,o.x+dx*s)),ny=Math.max(0,Math.min(W,o.y+dy*s)),stuck=solid(o.x,o.y);
+  if(stuck||!solid(nx,o.y))o.x=nx;if(stuck||!solid(o.x,ny))o.y=ny;
+}
+function fire(o,wait){
+  if(o.cd>0||o.ammo<=0)return;const [cd,n,spread,dmg,life]=G[o.gun];o.cd=wait||cd;o.ammo--;
+  for(let i=0;i<n;i++){const a=o.a+(R()-.5)*spread;shots.push({x:o.x,y:o.y,vx:Math.cos(a)*800,vy:Math.sin(a)*800,life,dmg,by:o})}
+}
+function update(dt){
+  let dx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0),dy=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0),shoot=mouse.down;
+  if(mouse.down)P.a=Math.atan2(mouse.y-c.height/2,mouse.x-c.width/2);
+  for(const s of Object.values(sticks)){
+    const sx=s.x-s.ox,sy=s.y-s.oy,l=Math.hypot(sx,sy);
+    if(s.left){if(l>8){dx=sx/l;dy=sy/l}}else{if(l>8)P.a=Math.atan2(sy,sx);shoot=true}
+  }
+  const n=Math.hypot(dx,dy)||1;move(P,dx/n,dy/n,220*dt);
+  if(shoot)fire(P);
+  for(const g of nades){g.t-=dt;if(!solid(g.x+g.vx*dt,g.y+g.vy*dt)){g.x+=g.vx*dt;g.y+=g.vy*dt}if(g.t<=0)for(const o of [P,...bots])if(dist(o,g)<110)o.hp-=o.vest?45:80}
+  nades=nades.filter(g=>g.t>0);
+  zone.r=Math.max(120,zone.r-14*dt);
+  for(const o of [P,...bots]){o.cd-=dt;if(dist(o,zone)>zone.r)o.hp-=8*dt}
+  for(const b of bots){
+    const all=[P,...bots].filter(o=>o!==b&&o.hp>0);
+    const t=all.reduce((m,o)=>!m||dist(b,o)<dist(b,m)?o:m,null);
+    const d=t?dist(b,t):9999;
+    const goal=dist(b,zone)>zone.r*.85?zone:(d<450?t:zone);
+    b.a=Math.atan2(goal.y-b.y,goal.x-b.x);
+    if(goal!==t||d>200)move(b,Math.cos(b.a),Math.sin(b.a),110*dt);
+    if(t&&d<330){b.a=Math.atan2(t.y-b.y,t.x-b.x)+(R()-.5)*.35;b.ammo=9;fire(b,.8)}
+  }
+  for(const s of shots){
+    s.x+=s.vx*dt;s.y+=s.vy*dt;s.life-=dt;
+    for(const o of [P,...bots])if(o!==s.by&&o.hp>0&&s.life>0&&dist(s,o)<18){o.hp-=s.dmg*(o===P?.45:1)*(o.vest?.5:1);s.life=0}
+    if(solid(s.x,s.y))s.life=0;
+  }
+  shots=shots.filter(s=>s.life>0);
+  loot=loot.filter(l=>{
+    if(dist(l,P)>26)return true;
+    if(G[l.k]){P.gun=l.k;P.ammo+=15}else if(l.k==='Medkit')P.hp=Math.min(100,P.hp+40);else if(l.k==='Ammo')P.ammo+=25;else if(l.k==='Vest')P.vest=true;else P.nades++;
+    return false;
+  });
+  bots=bots.filter(b=>b.hp>0);
+  if(P.hp<=0)end('You’re out','You finished at place '+(bots.length+1)+' of 12.');
+  else if(!bots.length)end('You win','You’re the last one standing.');
+}
+function circle(px,py,r,col){x.fillStyle=col;x.beginPath();x.arc(px,py,r,0,6.283);x.fill()}
+function man(o,col){
+  x.strokeStyle='#111';x.lineWidth=7;x.beginPath();x.moveTo(o.x,o.y);x.lineTo(o.x+Math.cos(o.a)*28,o.y+Math.sin(o.a)*28);x.stroke();
+  circle(o.x,o.y,16,col);
+}
+function draw(){
+  x.fillStyle='#16261f';x.fillRect(0,0,c.width,c.height);
+  x.save();x.translate(c.width/2-P.x,c.height/2-P.y);
+  x.fillStyle='#33503f';x.fillRect(0,0,W,W);
+  x.strokeStyle='#3d5e4a';x.lineWidth=2;
+  for(let i=0;i<=W;i+=100){x.beginPath();x.moveTo(i,0);x.lineTo(i,W);x.moveTo(0,i);x.lineTo(W,i);x.stroke()}
+  x.textAlign='center';
+  x.fillStyle='#8a7f6a';for(const w of walls)x.fillRect(...w);
+  x.font='700 24px system-ui';x.fillStyle='#f4f1de';for(const [n,a,b] of places)x.fillText(n,a,b-160);
+  x.font='12px system-ui';for(const l of loot){x.fillStyle=G[l.k]?'#ffb000':'#f4f1de';x.fillRect(l.x-6,l.y-6,12,12);x.fillText(l.k,l.x,l.y+20)}
+  for(const g of nades)circle(g.x,g.y,7,'#111');
+  for(const b of bots)man(b,'#e4572e');
+  man(P,'#4cc9f0');
+  for(const s of shots)circle(s.x,s.y,4,'#ffe66d');
+  x.strokeStyle='#8ecbff';x.lineWidth=6;x.beginPath();x.arc(zone.x,zone.y,zone.r,0,6.283);x.stroke();
+  x.restore();
+  const k=120/W,mx=c.width-134,my=56;x.fillStyle='#16261fcc';x.fillRect(mx,my,120,120);
+  x.fillStyle='#8a7f6a';for(const [a,b,w,h] of walls)x.fillRect(mx+a*k,my+b*k,w*k,h*k);
+  x.save();x.beginPath();x.rect(mx,my,120,120);x.clip();x.strokeStyle='#8ecbff';x.lineWidth=2;x.beginPath();x.arc(mx+zone.x*k,my+zone.y*k,zone.r*k,0,6.283);x.stroke();x.restore();
+  circle(mx+P.x*k,my+P.y*k,3,'#4cc9f0');
+  $('hud').textContent=P.gun+(P.vest?' + vest':'')+'   Grenades '+P.nades+'\nHealth '+Math.max(0,Math.ceil(P.hp))+'   Ammo '+P.ammo+'   Enemies '+bots.length+(dist(P,zone)>zone.r?'   Get inside the circle!':'');
+  $('hud').style.whiteSpace='pre-wrap';
+}
+function loop(t){const dt=Math.min(.05,(t-last)/1000);last=t;if(on){update(dt);draw()}requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+onkeydown=e=>{keys[e.key.toLowerCase()]=true;if(e.key.toLowerCase()==='g'&&!e.repeat)throwNade()};onkeyup=e=>keys[e.key.toLowerCase()]=false;
+c.onpointerdown=e=>{
+  if(e.pointerType==='mouse'){mouse.down=true;mouse.x=e.clientX;mouse.y=e.clientY}
+  else sticks[e.pointerId]={ox:e.clientX,oy:e.clientY,x:e.clientX,y:e.clientY,left:e.clientX<innerWidth/2};
+  c.setPointerCapture(e.pointerId);
+};
+c.onpointermove=e=>{mouse.x=e.clientX;mouse.y=e.clientY;const s=sticks[e.pointerId];if(s){s.x=e.clientX;s.y=e.clientY}};
+c.onpointerup=c.onpointercancel=e=>{if(e.pointerType==='mouse')mouse.down=false;delete sticks[e.pointerId]};
+onblur=()=>{for(const k in keys)keys[k]=false;mouse.down=false};
+</script></body></html>
